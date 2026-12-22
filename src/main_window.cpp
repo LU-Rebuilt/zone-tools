@@ -16,6 +16,8 @@
 #include <QWidget>
 
 #include <fstream>
+#include <map>
+#include <optional>
 #include <QCloseEvent>
 
 namespace zone_editor {
@@ -148,24 +150,31 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (doc_.is_modified()) {
-        auto result = QMessageBox::question(this, "Unsaved Changes",
-            "There are unsaved changes. Save before closing?",
-            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (result == QMessageBox::Save) {
-            on_save();
-            event->accept();
-        } else if (result == QMessageBox::Discard) {
-            event->accept();
-        } else {
-            event->ignore();
-        }
-    } else {
-        event->accept();
+    event->setAccepted(may_drop_changes());
+}
+
+// Asks what to do with unsaved changes. False: the user cancelled, or saving failed.
+bool MainWindow::may_drop_changes() {
+    properties_->commit_pending();
+    if (!doc_.is_modified()) return true;
+    auto result = QMessageBox::question(this, "Unsaved Changes",
+        "There are unsaved changes. Save them first?",
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    if (result == QMessageBox::Save) return save();
+    return result == QMessageBox::Discard;
+}
+
+QString MainWindow::unread_scene_list() const {
+    QString list;
+    for (auto& s : doc_.unread_scenes()) {
+        list += QString("\n- scene %1, %2: %3").arg(s.index)
+            .arg(QString::fromStdString(s.filename), QString::fromStdString(s.reason));
     }
+    return list;
 }
 
 void MainWindow::open_client_dir(const std::string& path) {
+    if (!may_drop_changes()) return;
     if (!client_.open(path)) {
         QMessageBox::critical(this, "Error",
             QString("Failed to open client at %1.\n"
@@ -179,6 +188,9 @@ void MainWindow::open_client_dir(const std::string& path) {
 
     zone_list_->set_context(&client_);
     tree_model_->set_document(nullptr);
+    undo_stack_->clear();
+    doc_ = ZoneDocument{};
+    current_zone_id_ = -1;
     properties_->set_client_context(&client_);
     properties_->clear();
 
@@ -201,34 +213,74 @@ void MainWindow::on_open_client() {
 }
 
 void MainWindow::on_save() {
-    if (!doc_.is_loaded()) return;
-    if (doc_.save()) {
-        statusBar()->showMessage("Saved.");
-        update_title();
-    } else {
-        QMessageBox::critical(this, "Error", "Failed to save zone files.");
+    save();
+}
+
+bool MainWindow::save() {
+    if (!doc_.is_loaded()) return false;
+    properties_->commit_pending();
+    QString error = "A file could not be written.";
+    bool ok = false;
+    try {
+        ok = doc_.save();
+    } catch (const std::exception& e) {
+        error = e.what();
     }
+    update_title();
+    if (ok) {
+        statusBar()->showMessage("Saved.");
+    } else {
+        QMessageBox::critical(this, "Error", "Failed to save zone files.\n" + error);
+    }
+    return ok;
 }
 
 void MainWindow::on_save_as() {
     if (!doc_.is_loaded()) return;
+    properties_->commit_pending();
+    if (!doc_.unread_scenes().empty()) {
+        auto result = QMessageBox::warning(this, "Unread Scenes",
+            "These scenes could not be read. Their files are copied unchanged; "
+            "missing files will be missing in the copy too." + unread_scene_list() +
+            "\n\nSave anyway?",
+            QMessageBox::Save | QMessageBox::Cancel);
+        if (result != QMessageBox::Save) return;
+    }
     QString dir = QFileDialog::getExistingDirectory(this, "Save Zone To Directory");
     if (dir.isEmpty()) return;
-    if (doc_.save_as(dir.toStdString())) {
-        statusBar()->showMessage("Saved to " + dir);
-    } else {
-        QMessageBox::critical(this, "Error", "Failed to save zone files.");
+    QString error = "A file could not be written.";
+    try {
+        if (doc_.save_as(dir.toStdString())) {
+            statusBar()->showMessage("Saved to " + dir);
+            return;
+        }
+    } catch (const std::exception& e) {
+        error = e.what();
     }
+    QMessageBox::critical(this, "Error", "Failed to save zone files.\n" + error);
 }
 
 void MainWindow::on_zone_selected(int zone_id, const QString& luz_path) {
-    undo_stack_->clear();
-
-    if (!doc_.load_from_cdclient(luz_path.toStdString(), client_.res_dir())) {
-        QMessageBox::critical(this, "Error",
-            QString("Failed to load zone %1").arg(zone_id));
+    if (!may_drop_changes()) {
+        zone_list_->select_zone(current_zone_id_);
         return;
     }
+
+    QString error = "The zone file is missing or empty.";
+    bool ok = false;
+    try {
+        ok = doc_.load_from_cdclient(luz_path.toStdString(), client_.res_dir());
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    if (!ok) {
+        zone_list_->select_zone(current_zone_id_);
+        QMessageBox::critical(this, "Error",
+            QString("Failed to load zone %1.\n%2").arg(zone_id).arg(error));
+        return;
+    }
+    current_zone_id_ = zone_id;
+    undo_stack_->clear();
 
     tree_model_->set_document(&doc_, &client_);
     properties_->clear();
@@ -242,6 +294,12 @@ void MainWindow::on_zone_selected(int zone_id, const QString& luz_path) {
         .arg(doc_.luz().paths.size()));
 
     update_title();
+
+    if (!doc_.unread_scenes().empty()) {
+        QMessageBox::warning(this, "Unread Scenes",
+            "These scenes could not be read. They are not shown and cannot be edited. "
+            "Save leaves their files alone; a JSON export will not have them." + unread_scene_list());
+    }
 }
 
 void MainWindow::on_tree_selection_changed() {
@@ -265,6 +323,14 @@ void MainWindow::update_title() {
 
 void MainWindow::on_export_json() {
     if (!doc_.is_loaded()) return;
+    properties_->commit_pending();
+    if (!doc_.unread_scenes().empty()) {
+        auto result = QMessageBox::warning(this, "Unread Scenes",
+            "These scenes could not be read and will NOT be in the JSON file:" +
+            unread_scene_list() + "\n\nExport the rest?",
+            QMessageBox::Yes | QMessageBox::Cancel);
+        if (result != QMessageBox::Yes) return;
+    }
 
     QString path = QFileDialog::getSaveFileName(this, "Export Zone to JSON", {},
         "JSON Files (*.json);;All Files (*)");
@@ -282,9 +348,12 @@ void MainWindow::on_export_json() {
         }
         j["scenes"] = scenes_json;
 
+        const std::string text = j.dump(2);
         std::ofstream out(path.toStdString());
         if (!out) throw std::runtime_error("cannot write file");
-        out << j.dump(2) << '\n';
+        out << text << '\n';
+        out.close();
+        if (out.fail()) throw std::runtime_error("cannot write file");
 
         statusBar()->showMessage("Exported to " + path);
     } catch (const std::exception& e) {
@@ -297,6 +366,7 @@ void MainWindow::on_import_json() {
         QMessageBox::information(this, "Import", "Load a zone first, then import JSON to overwrite it.");
         return;
     }
+    if (!may_drop_changes()) return;
 
     QString path = QFileDialog::getOpenFileName(this, "Import Zone from JSON", {},
         "JSON Files (*.json);;All Files (*)");
@@ -309,23 +379,37 @@ void MainWindow::on_import_json() {
         nlohmann::json j;
         in >> j;
 
-        if (j.contains("luz")) {
-            doc_.luz() = j.at("luz").get<lu::assets::LuzFile>();
-            doc_.mark_luz_modified();
-        }
-
+        // Read everything first: an error must not leave half of the import behind.
+        std::optional<lu::assets::LuzFile> luz;
+        std::map<uint32_t, lu::assets::LvlFile> scenes;
+        QStringList skipped;
+        if (j.contains("luz")) luz = j.at("luz").get<lu::assets::LuzFile>();
         if (j.contains("scenes")) {
             for (auto& [key, val] : j.at("scenes").items()) {
                 uint32_t idx = std::stoul(key);
-                if (doc_.has_scene(idx)) {
-                    doc_.scene(idx) = val.get<lu::assets::LvlFile>();
-                    doc_.mark_scene_modified(idx);
-                }
+                if (doc_.has_scene(idx)) scenes[idx] = val.get<lu::assets::LvlFile>();
+                else skipped << QString::fromStdString(key);
             }
+        }
+        if (!skipped.isEmpty()) {
+            auto result = QMessageBox::warning(this, "Import",
+                "The loaded zone has no readable scene for these scenes of the JSON file. "
+                "They will NOT be imported: " + skipped.join(", ") + "\n\nImport the rest?",
+                QMessageBox::Yes | QMessageBox::Cancel);
+            if (result != QMessageBox::Yes) return;
+        }
+
+        if (luz) {
+            doc_.luz() = std::move(*luz);
+            doc_.mark_luz_modified();
+        }
+        for (auto& [idx, scene] : scenes) {
+            doc_.scene(idx) = std::move(scene);
+            doc_.mark_scene_modified(idx);
         }
 
         undo_stack_->clear();
-        tree_model_->set_document(&doc_);
+        tree_model_->set_document(&doc_, &client_);
         properties_->clear();
         update_title();
         statusBar()->showMessage("Imported from " + path);

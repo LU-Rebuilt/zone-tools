@@ -24,6 +24,13 @@ void ZoneListPanel::set_context(const ClientContext* ctx) {
     populate();
 }
 
+void ZoneListPanel::select_zone(int zone_id) {
+    list_->setCurrentRow(-1);
+    for (int i = 0; i < list_->count(); ++i) {
+        if (list_->item(i)->data(Qt::UserRole).toInt() == zone_id) list_->setCurrentRow(i);
+    }
+}
+
 void ZoneListPanel::populate() {
     list_->clear();
     if (!ctx_) return;

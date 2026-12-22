@@ -24,7 +24,8 @@ static bool write_file(const fs::path& path, const std::vector<uint8_t>& data) {
     std::ofstream out(path, std::ios::binary);
     if (!out) return false;
     out.write(reinterpret_cast<const char*>(data.data()), data.size());
-    return out.good();
+    out.close();  // a full disk can show up only here
+    return !out.fail();
 }
 
 bool ZoneDocument::load_from_cdclient(const std::string& cdclient_luz_path, const fs::path& res_dir) {
@@ -34,54 +35,58 @@ bool ZoneDocument::load_from_cdclient(const std::string& cdclient_luz_path, cons
 }
 
 bool ZoneDocument::load(const fs::path& luz_path, const fs::path& res_dir) {
-    loaded_ = false;
-    scenes_.clear();
-    scene_paths_.clear();
-    luz_modified_ = false;
-    modified_scenes_.clear();
-
-    luz_path_ = luz_path;
-    res_dir_ = res_dir;
-
     auto luz_data = read_file(luz_path);
     if (luz_data.empty()) return false;
 
-    luz_ = lu::assets::luz_parse(luz_data);
+    // Read into a new document, so that a file that cannot be read leaves this one as it is.
+    ZoneDocument doc;
+    doc.luz_path_ = luz_path;
+    doc.res_dir_ = res_dir;
+    doc.luz_ = lu::assets::luz_parse(luz_data);
 
     fs::path luz_dir = luz_path.parent_path();
 
-    for (uint32_t i = 0; i < static_cast<uint32_t>(luz_.scenes.size()); ++i) {
-        fs::path scene_path = zone_tools::resolve_case_insensitive(luz_dir, luz_.scenes[i].filename);
-        scene_paths_[i] = scene_path;
+    for (uint32_t i = 0; i < static_cast<uint32_t>(doc.luz_.scenes.size()); ++i) {
+        const std::string& filename = doc.luz_.scenes[i].filename;
+        if (filename.empty()) continue;  // zone files before version 30 name no scene files
 
-        if (!fs::exists(scene_path)) continue;
+        fs::path scene_path = zone_tools::resolve_case_insensitive(luz_dir, filename);
+        doc.scene_paths_[i] = scene_path;
 
-        auto lvl_data = read_file(scene_path);
-        if (lvl_data.empty()) continue;
+        if (!fs::exists(scene_path)) {
+            doc.unread_scenes_.push_back({i, filename, "file not found", false});
+            continue;
+        }
 
         try {
-            scenes_[i] = lu::assets::lvl_parse(lvl_data);
-        } catch (...) {
-            // Gracefully handle unparseable LVLs
+            doc.scenes_[i] = lu::assets::lvl_parse(read_file(scene_path));
+        } catch (const std::exception& e) {
+            doc.unread_scenes_.push_back({i, filename, e.what(), true});
         }
     }
 
-    loaded_ = true;
+    doc.loaded_ = true;
+    *this = std::move(doc);
     return true;
 }
 
 bool ZoneDocument::save() {
     if (!loaded_) return false;
 
-    if (luz_modified_) {
-        auto data = lu::assets::luz_write(luz_);
-        if (!write_file(luz_path_, data)) return false;
-        luz_modified_ = false;
-    }
-
+    // Build every file before writing the first: the writers throw for data they cannot store.
+    std::vector<uint8_t> luz_data;
+    if (luz_modified_) luz_data = lu::assets::luz_write(luz_);
+    std::map<uint32_t, std::vector<uint8_t>> scene_data;
     for (uint32_t idx : modified_scenes_) {
         if (!scenes_.count(idx) || !scene_paths_.count(idx)) continue;
-        auto data = lu::assets::lvl_write(scenes_.at(idx));
+        scene_data[idx] = lu::assets::lvl_write(scenes_.at(idx));
+    }
+
+    if (luz_modified_) {
+        if (!write_file(luz_path_, luz_data)) return false;
+        luz_modified_ = false;
+    }
+    for (auto& [idx, data] : scene_data) {
         if (!write_file(scene_paths_.at(idx), data)) return false;
     }
     modified_scenes_.clear();
@@ -91,16 +96,23 @@ bool ZoneDocument::save() {
 bool ZoneDocument::save_as(const fs::path& dir) {
     if (!loaded_) return false;
 
-    fs::path new_luz_path = dir / luz_path_.filename();
-    auto luz_data = lu::assets::luz_write(luz_);
-    if (!write_file(new_luz_path, luz_data)) return false;
+    auto new_scene_path = [&](uint32_t idx) {
+        return dir / fs::relative(scene_paths_.at(idx), luz_path_.parent_path());
+    };
 
+    auto luz_data = lu::assets::luz_write(luz_);
+    std::map<uint32_t, std::vector<uint8_t>> scene_data;
     for (auto& [idx, scene] : scenes_) {
-        if (!scene_paths_.count(idx)) continue;
-        fs::path rel = fs::relative(scene_paths_.at(idx), luz_path_.parent_path());
-        fs::path new_path = dir / rel;
-        auto data = lu::assets::lvl_write(scene);
-        if (!write_file(new_path, data)) return false;
+        if (scene_paths_.count(idx)) scene_data[idx] = lu::assets::lvl_write(scene);
+    }
+    // A scene that could not be read goes along as it is.
+    for (auto& unread : unread_scenes_) {
+        if (unread.exists) scene_data[unread.index] = read_file(scene_paths_.at(unread.index));
+    }
+
+    if (!write_file(dir / luz_path_.filename(), luz_data)) return false;
+    for (auto& [idx, data] : scene_data) {
+        if (!write_file(new_scene_path(idx), data)) return false;
     }
 
     return true;

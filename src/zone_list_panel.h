@@ -14,6 +14,8 @@ public:
     explicit ZoneListPanel(QWidget* parent = nullptr);
 
     void set_context(const ClientContext* ctx);
+    // Marks a zone in the list without opening it; nothing is marked if it is not listed.
+    void select_zone(int zone_id);
 
 signals:
     void zone_selected(int zone_id, const QString& luz_path);

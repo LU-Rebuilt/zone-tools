@@ -40,9 +40,13 @@ private slots:
 
 private:
     void update_title();
+    bool save();
+    bool may_drop_changes();
+    QString unread_scene_list() const;
 
     ClientContext client_;
     ZoneDocument doc_;
+    int current_zone_id_ = -1;
 
     ZoneListPanel* zone_list_;
     ZoneTreeModel* tree_model_;

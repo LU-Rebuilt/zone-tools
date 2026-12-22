@@ -73,6 +73,27 @@ if(Qt6_FOUND)
         )
         target_include_directories(zone_tools_tests PRIVATE src)
         add_test(NAME zone_tools_tests COMMAND zone_tools_tests)
+
+        add_executable(zone_tools_edit_tests
+            tests/test_editing.cpp
+            src/main_window.h src/main_window.cpp
+            src/zone_document.h src/zone_document.cpp
+            src/client_context.h src/client_context.cpp
+            src/zone_list_panel.h src/zone_list_panel.cpp
+            src/zone_tree_model.h src/zone_tree_model.cpp
+            src/properties_panel.h src/properties_panel.cpp
+            src/zone_undo_commands.h src/zone_undo_commands.cpp
+        )
+        target_link_libraries(zone_tools_edit_tests PRIVATE
+            Qt6::Widgets Qt6::Test
+            lu_assets
+            qt_common
+            lu_widgets
+        )
+        target_include_directories(zone_tools_edit_tests PRIVATE src)
+        add_test(NAME zone_tools_edit_tests COMMAND zone_tools_edit_tests)
+        set_tests_properties(zone_tools_tests zone_tools_edit_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 else()
     message(STATUS "Qt6 not found — building CLI tools only (zone2json, json2zone)")

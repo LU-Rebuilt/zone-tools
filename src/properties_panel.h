@@ -4,9 +4,12 @@
 #include "zone_tree_model.h"
 
 #include <QWidget>
+#include <QDoubleSpinBox>
 #include <QScrollArea>
 #include <QFormLayout>
 #include <QUndoStack>
+#include <functional>
+#include <type_traits>
 
 namespace zone_editor {
 
@@ -19,11 +22,27 @@ public:
     void set_client_context(const ClientContext* ctx) { ctx_ = ctx; }
     void show_node(ZoneTreeNode* node, ZoneDocument* doc);
     void clear();
+    // Applies what is typed in a field that still has the focus.
+    void commit_pending();
 
 signals:
     void data_changed();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    // Shows the current node again from the document, after an undo or a changed path type.
+    void refresh();
+    void ignore_wheel_without_focus(QWidget* w);
+
+    template <typename T>
+    void apply_edit(const QString& label, const std::function<T&()>& accessor,
+                    const std::type_identity_t<T>& new_val, const std::function<void()>& dirty);
+    template <typename Config>
+    void edit_config(const std::function<Config&()>& accessor, const std::function<void()>& dirty,
+                     const std::function<void(Config&)>& change, void (*check)(const Config&));
+
     void show_zone_properties(ZoneDocument* doc);
     void show_scene(ZoneTreeNode* node, ZoneDocument* doc);
     void show_environment(ZoneTreeNode* node, ZoneDocument* doc);
@@ -58,6 +77,13 @@ private:
     void add_lot(const QString& label, uint32_t lot,
                  std::function<uint32_t&()> accessor, std::function<void()> dirty);
 
+    void add_config(std::function<std::vector<lu::assets::LdfEntry>&()> accessor,
+                    std::function<void()> dirty);
+    void add_config(std::function<lu::assets::LdfConfig&()> accessor, std::function<void()> dirty);
+    QDoubleSpinBox* make_u32_spin(uint32_t value);
+
+    ZoneTreeNode shown_;  // where the shown node is (no children, no parent)
+    ZoneDocument* shown_doc_ = nullptr;
     QScrollArea* scroll_;
     QWidget* form_widget_;
     QFormLayout* form_;

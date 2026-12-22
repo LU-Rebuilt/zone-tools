@@ -12,10 +12,20 @@
 
 namespace zone_editor {
 
+// A scene of the zone file whose own file is missing or could not be read.
+struct UnreadScene {
+    uint32_t index = 0;
+    std::string filename;
+    std::string reason;
+    bool exists = false;
+};
+
 class ZoneDocument {
 public:
+    // Throws what the zone file's reader throws; the document keeps what it had then.
     bool load(const std::filesystem::path& luz_path, const std::filesystem::path& res_dir);
     bool load_from_cdclient(const std::string& cdclient_luz_path, const std::filesystem::path& res_dir);
+    // Both throw what the writers throw, before any file is written.
     bool save();
     bool save_as(const std::filesystem::path& dir);
 
@@ -30,6 +40,8 @@ public:
     const lu::assets::LvlFile& scene(uint32_t idx) const { return scenes_.at(idx); }
     uint32_t scene_count() const { return static_cast<uint32_t>(luz_.scenes.size()); }
 
+    const std::vector<UnreadScene>& unread_scenes() const { return unread_scenes_; }
+
     void mark_luz_modified() { luz_modified_ = true; }
     void mark_scene_modified(uint32_t idx) { modified_scenes_.insert(idx); }
     bool is_modified() const { return luz_modified_ || !modified_scenes_.empty(); }
@@ -42,6 +54,7 @@ private:
     lu::assets::LuzFile luz_;
     std::map<uint32_t, lu::assets::LvlFile> scenes_;
     std::map<uint32_t, std::filesystem::path> scene_paths_;
+    std::vector<UnreadScene> unread_scenes_;
 
     bool luz_modified_ = false;
     std::set<uint32_t> modified_scenes_;

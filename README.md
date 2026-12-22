@@ -20,7 +20,9 @@ json2zone nd_avant_gardens.json output/           # writes LUZ + LVLs into outpu
 
 `zone2json` resolves scene LVL paths relative to the LUZ file with case-insensitive matching (works on both Linux and Windows). `json2zone` recreates the original directory structure.
 
-Both tools support `-h`/`--help`. Byte-identical round-trips verified across all client versions (0.179.12 through 1.10.64): 348 LUZ files and 2003 CHNK-format LVL files with zero failures. Non-CHNK LVL files (LUP property levels, alpha/beta inline format) and non-standard LUZ containers (some beta clients) are not yet supported.
+Both tools support `-h`/`--help`. Byte-identical round-trips verified across all client versions (0.179.12 through 1.10.64): 348 LUZ files and 2003 CHNK-format LVL files with zero failures. The older LVL layout without CHNK chunks (LUP property levels, alpha and beta clients) is read and written too. Non-standard LUZ containers (some beta clients) are not supported.
+
+In the JSON, edit an object's `config` entries. `config_text` is only there when those entries do not give the original text back exactly; if both are there and disagree, `json2zone` stops with an error instead of dropping one of them.
 
 ### zone_editor (GUI)
 
@@ -48,10 +50,11 @@ Pass a client directory on the command line, or use File → Open Client. The la
 - Particles with effect names, position/rotation, LDF config table
 - Paths with type-specific editors:
   - Spawner: spawned LOT, respawn time, max/maintain counts, spawner object ID
-  - Property: price, display name/description, max build height
-  - Camera: next path
-  - Moving Platform: time-based movement flag
-- Waypoints with position, rotation, speed, wait, and key-value config table
+  - Property: price, rental, display name/description, type, limits, max build height
+  - Camera: next path, rotate player
+  - Moving Platform: time-based movement flag or travel sound
+  - Fields the file's version does not store are not shown
+- Waypoints with the fields their path type stores (rotation; platform speed, wait and sounds; camera spline values; racing planes; rail speed; key-value config table)
 - Boundaries (normal, point, spawn location)
 - Transitions (name, width, per-point scene/layer IDs and positions)
 
@@ -60,11 +63,13 @@ Pass a client directory on the command line, or use File → Open Client. The la
 - LDF config table editor with add/remove and type selection
 - Full undo/redo with dockable Edit History panel
 - Context menu add/remove for objects, paths, waypoints
-- Unsaved-changes prompt on close
+- Numbers keep their exact stored value until you change them
+- Unsaved-changes prompt on close, before opening another zone or client, and before a JSON import
 
 **File operations:**
-- Save / Save As to binary (LUZ + all modified LVL scenes)
+- Save to binary (LUZ and LVL scenes that were changed); Save As writes the whole zone to another directory
 - Export entire zone (LUZ + all scenes) to a single JSON file
+- Scenes that cannot be read are listed when the zone opens. Save As copies their files unchanged; a JSON export leaves them out, after asking
 - Import JSON to overwrite the currently loaded zone
 
 ## Building
