@@ -88,8 +88,11 @@ Dependencies are fetched automatically via CMake FetchContent:
 ## Testing
 
 ```bash
+QT_QPA_PLATFORM=offscreen ./build/zone_tools_edit_tests
 LU_CLIENT_DIR=/path/to/client QT_QPA_PLATFORM=offscreen ./build/zone_tools_tests
 ```
+
+`zone_tools_edit_tests` builds its own small zone; with `LU_CLIENT_DIR` set it also edits copies of five 1.10.64 zones. `zone_tools_tests` needs a client directory it can write to, because opening a client converts its FDB database to SQLite next to it.
 
 ## License
 
