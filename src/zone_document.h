@@ -40,6 +40,10 @@ public:
     const lu::assets::LvlFile& scene(uint32_t idx) const { return scenes_.at(idx); }
     uint32_t scene_count() const { return static_cast<uint32_t>(luz_.scenes.size()); }
 
+    // An ID no loaded scene uses. The client turns every ID into one of its own by setting
+    // bit 46 (0x103bd4c), so two objects with the same ID would collide.
+    uint64_t unused_object_id() const;
+
     const std::vector<UnreadScene>& unread_scenes() const { return unread_scenes_; }
 
     void mark_luz_modified() { luz_modified_ = true; }
@@ -47,6 +51,10 @@ public:
     bool is_modified() const { return luz_modified_ || !modified_scenes_.empty(); }
 
 private:
+    // Where the scene's file belongs. Follows a changed file name in the zone file; throws if
+    // another file has that name already.
+    std::filesystem::path scene_target(uint32_t idx) const;
+
     bool loaded_ = false;
     std::filesystem::path luz_path_;
     std::filesystem::path res_dir_;
@@ -54,6 +62,7 @@ private:
     lu::assets::LuzFile luz_;
     std::map<uint32_t, lu::assets::LvlFile> scenes_;
     std::map<uint32_t, std::filesystem::path> scene_paths_;
+    std::map<uint32_t, std::string> scene_names_;  // the file names scene_paths_ was made from
     std::vector<UnreadScene> unread_scenes_;
 
     bool luz_modified_ = false;

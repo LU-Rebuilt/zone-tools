@@ -437,6 +437,7 @@ void MainWindow::on_tree_context_menu(const QPoint& pos) {
         int si = node->scene_index;
         menu.addAction("Add Object", [=, this]() {
             lu::assets::LvlObject obj{};
+            obj.object_id = doc_.unused_object_id();
             obj.lot = 1;
             obj.scale = 1.0f;
             auto& objs = doc_.scene(si).objects;

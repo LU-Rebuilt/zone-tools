@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 
@@ -52,6 +53,7 @@ bool ZoneDocument::load(const fs::path& luz_path, const fs::path& res_dir) {
 
         fs::path scene_path = zone_tools::resolve_case_insensitive(luz_dir, filename);
         doc.scene_paths_[i] = scene_path;
+        doc.scene_names_[i] = filename;
 
         if (!fs::exists(scene_path)) {
             doc.unread_scenes_.push_back({i, filename, "file not found", false});
@@ -70,8 +72,35 @@ bool ZoneDocument::load(const fs::path& luz_path, const fs::path& res_dir) {
     return true;
 }
 
+uint64_t ZoneDocument::unused_object_id() const {
+    constexpr uint64_t kSceneObject = uint64_t(1) << 46;
+    uint64_t highest = 0;
+    for (const auto& [idx, scene] : scenes_)
+        for (const auto& object : scene.objects) highest = std::max(highest, object.object_id & ~kSceneObject);
+    return highest + 1;
+}
+
+fs::path ZoneDocument::scene_target(uint32_t idx) const {
+    const fs::path& now = scene_paths_.at(idx);
+    if (!scenes_.count(idx) || idx >= luz_.scenes.size() || luz_.scenes[idx].filename == scene_names_.at(idx)) return now;
+    std::string name = luz_.scenes[idx].filename;
+    std::replace(name.begin(), name.end(), '\\', '/');
+    const fs::path target = luz_path_.parent_path() / name;
+    if (name.empty() || (fs::exists(target) && !(fs::exists(now) && fs::equivalent(target, now))))
+        throw std::runtime_error("Scene " + std::to_string(idx) + " cannot be renamed to \"" + name + "\": " +
+                                 (name.empty() ? "the name is empty." : "that file already exists."));
+    return target;
+}
+
 bool ZoneDocument::save() {
     if (!loaded_) return false;
+
+    // A renamed scene is written under its new name. Its old file stays.
+    std::map<uint32_t, fs::path> targets;
+    for (const auto& [idx, path] : scene_paths_) {
+        targets[idx] = scene_target(idx);
+        if (targets[idx] != path) modified_scenes_.insert(idx);
+    }
 
     // Build every file before writing the first: the writers throw for data they cannot store.
     std::vector<uint8_t> luz_data;
@@ -87,7 +116,9 @@ bool ZoneDocument::save() {
         luz_modified_ = false;
     }
     for (auto& [idx, data] : scene_data) {
-        if (!write_file(scene_paths_.at(idx), data)) return false;
+        if (!write_file(targets.at(idx), data)) return false;
+        scene_paths_[idx] = targets.at(idx);
+        scene_names_[idx] = luz_.scenes.at(idx).filename;
     }
     modified_scenes_.clear();
     return true;
@@ -97,7 +128,7 @@ bool ZoneDocument::save_as(const fs::path& dir) {
     if (!loaded_) return false;
 
     auto new_scene_path = [&](uint32_t idx) {
-        return dir / fs::relative(scene_paths_.at(idx), luz_path_.parent_path());
+        return dir / fs::relative(scene_target(idx), luz_path_.parent_path());
     };
 
     auto luz_data = lu::assets::luz_write(luz_);

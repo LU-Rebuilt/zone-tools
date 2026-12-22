@@ -62,7 +62,8 @@ Pass a client directory on the command line, or use File → Open Client. The la
 - Type-appropriate property widgets (spin boxes, combo boxes for enums, LOT name lookup, Vec3/Quat editors, checkboxes)
 - LDF config table editor with add/remove and type selection
 - Full undo/redo with dockable Edit History panel
-- Context menu add/remove for objects, paths, waypoints
+- Context menu add/remove for objects, paths, waypoints. A new object gets an ID that no other object in the zone has
+- A scene whose file name you change is saved under the new name; the old file stays
 - Numbers keep their exact stored value until you change them
 - Unsaved-changes prompt on close, before opening another zone or client, and before a JSON import
 

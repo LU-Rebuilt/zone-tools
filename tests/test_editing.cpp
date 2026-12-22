@@ -232,6 +232,35 @@ private slots:
         QCOMPARE(p.undo.count(), 0);
     }
 
+    void renamed_scene_is_saved_under_its_new_name() {
+        const Bytes scene = read_all(lvl_file());
+        ZoneDocument doc;
+        QVERIFY(doc.load(luz_file(), maps().parent_path()));
+        const fs::path other = lvl_file().parent_path() / "taken.lvl", renamed = lvl_file().parent_path() / "new.lvl";
+        write_all(other, {1, 2, 3});
+        doc.luz().scenes[0].filename = "taken.lvl";
+        doc.mark_luz_modified();
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, doc.save());
+        QVERIFY(read_all(other) == (Bytes{1, 2, 3}));
+        doc.luz().scenes[0].filename = "new.lvl";
+        QVERIFY(doc.save());
+        QVERIFY(read_all(renamed) == scene);
+        QVERIFY(!doc.is_modified());
+        ZoneDocument again;
+        QVERIFY(again.load(luz_file(), maps().parent_path()));
+        QVERIFY(again.unread_scenes().empty());
+        fs::remove(other);
+        fs::remove(renamed);
+    }
+
+    void new_object_ids_are_unused() {
+        ZoneDocument doc;
+        QVERIFY(doc.load(luz_file(), maps().parent_path()));
+        QCOMPARE(doc.unused_object_id(), uint64_t(6));  // the scene has object 5
+        doc.scene(0).objects[0].object_id = (uint64_t(1) << 46) | 9;
+        QCOMPARE(doc.unused_object_id(), uint64_t(10));
+    }
+
     void wheel_over_a_field_changes_nothing() {
         ZoneDocument doc;
         QVERIFY(doc.load(luz_file(), maps().parent_path()));
