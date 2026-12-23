@@ -31,6 +31,7 @@ public:
 
     bool is_loaded() const { return loaded_; }
     const std::filesystem::path& luz_path() const { return luz_path_; }
+    const std::filesystem::path& res_dir() const { return res_dir_; }
 
     lu::assets::LuzFile& luz() { return luz_; }
     const lu::assets::LuzFile& luz() const { return luz_; }
@@ -51,9 +52,9 @@ public:
     bool is_modified() const { return luz_modified_ || !modified_scenes_.empty(); }
 
 private:
-    // Where the scene's file belongs. Follows a changed file name in the zone file; throws if
-    // another file has that name already.
-    std::filesystem::path scene_target(uint32_t idx) const;
+    // Where each scene's file belongs. Follows changed file names in the zone file. Throws if
+    // two scenes would share a file or a renamed one would replace a file that is not its own.
+    std::map<uint32_t, std::filesystem::path> scene_targets() const;
 
     bool loaded_ = false;
     std::filesystem::path luz_path_;
@@ -63,6 +64,7 @@ private:
     std::map<uint32_t, lu::assets::LvlFile> scenes_;
     std::map<uint32_t, std::filesystem::path> scene_paths_;
     std::map<uint32_t, std::string> scene_names_;  // the file names scene_paths_ was made from
+    std::map<uint32_t, std::set<std::filesystem::path>> own_files_;  // read or written for a scene
     std::vector<UnreadScene> unread_scenes_;
 
     bool luz_modified_ = false;

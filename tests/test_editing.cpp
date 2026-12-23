@@ -253,6 +253,61 @@ private slots:
         fs::remove(renamed);
     }
 
+    void scenes_never_share_a_file() {
+        LuzFile luz = make_luz();
+        LuzScene second;
+        second.filename = "two.lvl";
+        luz.scenes.push_back(second);
+        write_all(luz_file(), luz_write(luz));
+        const fs::path two = lvl_file().parent_path() / "two.lvl";
+        write_all(two, lvl_write(make_lvl()));
+        ZoneDocument doc;
+        QVERIFY(doc.load(luz_file(), maps().parent_path()));
+        for (const char* name : {"two.lvl", "TWO.lvl"}) {
+            doc.luz().scenes[0].filename = name;
+            doc.mark_luz_modified();
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error, doc.save());
+        }
+        doc.luz().scenes[0].filename = doc.luz().scenes[1].filename = "same.lvl";
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, doc.save());
+        QVERIFY(!fs::exists(lvl_file().parent_path() / "same.lvl"));
+
+        // Rename, save, and back again
+        doc.luz().scenes[1].filename = "two.lvl";
+        doc.luz().scenes[0].filename = "new.lvl";
+        QVERIFY(doc.save());
+        doc.luz().scenes[0].filename = "scene.lvl";
+        doc.mark_luz_modified();
+        QVERIFY(doc.save());
+
+        // Fewer scenes than were loaded
+        doc.scene(1).objects[0].lot = 77;
+        doc.mark_scene_modified(1);
+        doc.luz().scenes.pop_back();
+        doc.mark_luz_modified();
+        const Bytes before = read_all(two);
+        QVERIFY(doc.save());
+        QVERIFY(doc.save());
+        QVERIFY(read_all(two) == before);
+        fs::remove(two);
+        fs::remove(lvl_file().parent_path() / "new.lvl");
+    }
+
+    void unreadable_scene_can_only_be_pointed_at_a_file() {
+        ZoneDocument doc;
+        QVERIFY(doc.load(maps() / "b" / "zone_b.luz", maps().parent_path()));
+        QCOMPARE(doc.unread_scenes().size(), size_t(1));
+        doc.luz().scenes[0].filename = "nowhere.lvl";
+        doc.mark_luz_modified();
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, doc.save());
+        write_all(maps() / "b" / "there.lvl", lvl_write(make_lvl()));
+        doc.luz().scenes[0].filename = "there.lvl";
+        QVERIFY(doc.save());
+        ZoneDocument again;
+        QVERIFY(again.load(maps() / "b" / "zone_b.luz", maps().parent_path()));
+        QVERIFY(again.unread_scenes().empty());
+    }
+
     void new_object_ids_are_unused() {
         ZoneDocument doc;
         QVERIFY(doc.load(luz_file(), maps().parent_path()));

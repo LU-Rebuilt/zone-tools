@@ -7,6 +7,7 @@
 #include "netdevil/zone/lvl/lvl_writer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <stdexcept>
 
@@ -54,6 +55,7 @@ bool ZoneDocument::load(const fs::path& luz_path, const fs::path& res_dir) {
         fs::path scene_path = zone_tools::resolve_case_insensitive(luz_dir, filename);
         doc.scene_paths_[i] = scene_path;
         doc.scene_names_[i] = filename;
+        doc.own_files_[i].insert(scene_path);
 
         if (!fs::exists(scene_path)) {
             doc.unread_scenes_.push_back({i, filename, "file not found", false});
@@ -80,34 +82,49 @@ uint64_t ZoneDocument::unused_object_id() const {
     return highest + 1;
 }
 
-fs::path ZoneDocument::scene_target(uint32_t idx) const {
-    const fs::path& now = scene_paths_.at(idx);
-    if (!scenes_.count(idx) || idx >= luz_.scenes.size() || luz_.scenes[idx].filename == scene_names_.at(idx)) return now;
-    std::string name = luz_.scenes[idx].filename;
-    std::replace(name.begin(), name.end(), '\\', '/');
-    const fs::path target = luz_path_.parent_path() / name;
-    if (name.empty() || (fs::exists(target) && !(fs::exists(now) && fs::equivalent(target, now))))
-        throw std::runtime_error("Scene " + std::to_string(idx) + " cannot be renamed to \"" + name + "\": " +
-                                 (name.empty() ? "the name is empty." : "that file already exists."));
-    return target;
+std::map<uint32_t, fs::path> ZoneDocument::scene_targets() const {
+    std::map<uint32_t, fs::path> targets;
+    std::map<std::string, uint32_t> taken;  // lower case: the client's file names ignore case
+    for (const auto& [idx, now] : scene_paths_) {
+        if (idx >= luz_.scenes.size()) continue;  // the zone has fewer scenes since an import
+        const std::string& filename = luz_.scenes[idx].filename;
+        fs::path target = now;
+        const std::string what = "Scene " + std::to_string(idx) + " cannot be renamed to \"" + filename + "\": ";
+        if (filename != scene_names_.at(idx)) {
+            if (filename.empty()) throw std::runtime_error(what + "the name is empty.");
+            target = zone_tools::resolve_case_insensitive(luz_path_.parent_path(), filename);
+            const auto used = own_files_.find(idx);
+            const bool own = used != own_files_.end() && used->second.count(target);
+            if (!scenes_.count(idx)) {
+                if (!fs::exists(target)) throw std::runtime_error(what + "its own file could not be read, and there is no file with that name.");
+            } else if (fs::exists(target) && !own) {
+                throw std::runtime_error(what + "that file already exists.");
+            }
+        }
+        std::string key = target.lexically_normal().generic_string();
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const auto [other, added] = taken.emplace(key, idx);
+        if (!added && (filename != scene_names_.at(idx) || luz_.scenes[other->second].filename != scene_names_.at(other->second)))
+            throw std::runtime_error(what + "scene " + std::to_string(other->second) + " has that file.");
+        targets[idx] = target;
+    }
+    return targets;
 }
 
 bool ZoneDocument::save() {
     if (!loaded_) return false;
 
     // A renamed scene is written under its new name. Its old file stays.
-    std::map<uint32_t, fs::path> targets;
-    for (const auto& [idx, path] : scene_paths_) {
-        targets[idx] = scene_target(idx);
-        if (targets[idx] != path) modified_scenes_.insert(idx);
-    }
+    const auto targets = scene_targets();
+    for (const auto& [idx, target] : targets)
+        if (target != scene_paths_.at(idx)) modified_scenes_.insert(idx);
 
     // Build every file before writing the first: the writers throw for data they cannot store.
     std::vector<uint8_t> luz_data;
     if (luz_modified_) luz_data = lu::assets::luz_write(luz_);
     std::map<uint32_t, std::vector<uint8_t>> scene_data;
     for (uint32_t idx : modified_scenes_) {
-        if (!scenes_.count(idx) || !scene_paths_.count(idx)) continue;
+        if (!scenes_.count(idx) || !targets.count(idx)) continue;
         scene_data[idx] = lu::assets::lvl_write(scenes_.at(idx));
     }
 
@@ -119,6 +136,7 @@ bool ZoneDocument::save() {
         if (!write_file(targets.at(idx), data)) return false;
         scene_paths_[idx] = targets.at(idx);
         scene_names_[idx] = luz_.scenes.at(idx).filename;
+        own_files_[idx].insert(targets.at(idx));
     }
     modified_scenes_.clear();
     return true;
@@ -127,23 +145,22 @@ bool ZoneDocument::save() {
 bool ZoneDocument::save_as(const fs::path& dir) {
     if (!loaded_) return false;
 
-    auto new_scene_path = [&](uint32_t idx) {
-        return dir / fs::relative(scene_target(idx), luz_path_.parent_path());
-    };
-
+    const auto targets = scene_targets();
     auto luz_data = lu::assets::luz_write(luz_);
     std::map<uint32_t, std::vector<uint8_t>> scene_data;
     for (auto& [idx, scene] : scenes_) {
-        if (scene_paths_.count(idx)) scene_data[idx] = lu::assets::lvl_write(scene);
+        if (targets.count(idx)) scene_data[idx] = lu::assets::lvl_write(scene);
     }
     // A scene that could not be read goes along as it is.
     for (auto& unread : unread_scenes_) {
-        if (unread.exists) scene_data[unread.index] = read_file(scene_paths_.at(unread.index));
+        if (unread.exists && targets.count(unread.index)) scene_data[unread.index] = read_file(targets.at(unread.index));
     }
 
     if (!write_file(dir / luz_path_.filename(), luz_data)) return false;
     for (auto& [idx, data] : scene_data) {
-        if (!write_file(new_scene_path(idx), data)) return false;
+        const fs::path path = dir / fs::relative(targets.at(idx), luz_path_.parent_path());
+        if (!write_file(path, data)) return false;
+        own_files_[idx].insert(path);  // in case `dir` is this zone's own folder
     }
 
     return true;

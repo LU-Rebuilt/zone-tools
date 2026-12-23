@@ -9,6 +9,8 @@
 #include <QMenu>
 #include <QSplitter>
 #include <QMessageBox>
+#include <QScrollBar>
+#include <QSignalBlocker>
 #include <QFileDialog>
 #include <QStatusBar>
 #include <QUndoView>
@@ -16,6 +18,7 @@
 #include <QWidget>
 
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <QCloseEvent>
@@ -136,8 +139,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(tree_view_->selectionModel(), &QItemSelectionModel::currentChanged,
             this, &MainWindow::on_tree_selection_changed);
     connect(properties_, &PropertiesPanel::data_changed, this, [this]() {
-        tree_model_->rebuild();
-        if (!search_box_->text().isEmpty()) tree_view_->expandAll();
+        rebuild_tree();
         update_title();
     });
     connect(tree_view_, &QTreeView::customContextMenuRequested, this, &MainWindow::on_tree_context_menu);
@@ -147,6 +149,46 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
 
     statusBar()->showMessage("Open a client directory to get started.");
+}
+
+// Rebuild after an edit, with the same nodes open and the same one selected. Nodes are known
+// by their place in the tree, since an edit can change their name.
+void MainWindow::rebuild_tree() {
+    std::vector<std::vector<int>> open;
+    auto path_of = [](QModelIndex i) {
+        std::vector<int> path;
+        for (; i.isValid(); i = i.parent()) path.insert(path.begin(), i.row());
+        return path;
+    };
+    std::function<void(const QModelIndex&)> collect = [&](const QModelIndex& parent) {
+        for (int r = 0; r < tree_proxy_->rowCount(parent); ++r) {
+            const QModelIndex i = tree_proxy_->index(r, 0, parent);
+            if (!tree_view_->isExpanded(i)) continue;
+            open.push_back(path_of(i));
+            collect(i);
+        }
+    };
+    collect({});
+    const auto current = path_of(tree_view_->currentIndex());
+    const int scroll = tree_view_->verticalScrollBar()->value();
+
+    // The properties shown stay: they belong to the node that is selected again.
+    const QSignalBlocker block(tree_view_->selectionModel());
+    tree_model_->rebuild();
+    auto find = [&](const std::vector<int>& path) {
+        QModelIndex i;
+        for (int row : path) {
+            i = tree_proxy_->index(row, 0, i);
+            if (!i.isValid()) break;
+        }
+        return i;
+    };
+    for (const auto& path : open)
+        if (const QModelIndex i = find(path); i.isValid()) tree_view_->expand(i);
+    if (!search_box_->text().isEmpty()) tree_view_->expandAll();
+    if (const QModelIndex i = find(current); i.isValid() && !current.empty()) tree_view_->setCurrentIndex(i);
+    tree_view_->verticalScrollBar()->setValue(scroll);
+    tree_view_->viewport()->update();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -399,6 +441,19 @@ void MainWindow::on_import_json() {
             if (result != QMessageBox::Yes) return;
         }
 
+        if (luz && luz->scenes.size() < doc_.scene_count()) {
+            auto result = QMessageBox::warning(this, "Import",
+                QString("The JSON file has %1 scenes and the loaded zone %2. The scenes beyond are no longer part of the "
+                        "zone, and their files are left as they are.\n\nImport it?").arg(luz->scenes.size()).arg(doc_.scene_count()),
+                QMessageBox::Yes | QMessageBox::Cancel);
+            if (result != QMessageBox::Yes) return;
+        }
+        // "Discard" means the edits: scenes the JSON does not have come from their files again.
+        if (doc_.is_modified()) {
+            const auto zone = doc_.luz_path();
+            doc_.load(zone, doc_.res_dir());
+        }
+
         if (luz) {
             doc_.luz() = std::move(*luz);
             doc_.mark_luz_modified();
@@ -426,8 +481,8 @@ void MainWindow::on_tree_context_menu(const QPoint& pos) {
     if (!node) return;
 
     auto refresh = [this]() {
-        tree_model_->rebuild();
-        properties_->clear();
+        rebuild_tree();
+        on_tree_selection_changed();
         update_title();
     };
 

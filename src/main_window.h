@@ -42,6 +42,7 @@ private:
     void update_title();
     bool save();
     bool may_drop_changes();
+    void rebuild_tree();
     QString unread_scene_list() const;
 
     ClientContext client_;
