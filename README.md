@@ -95,6 +95,14 @@ LU_CLIENT_DIR=/path/to/client QT_QPA_PLATFORM=offscreen ./build/zone_tools_tests
 
 `zone_tools_edit_tests` builds its own small zone; with `LU_CLIENT_DIR` set it also edits copies of five 1.10.64 zones. `zone_tools_tests` needs a client directory it can write to, because opening a client converts its FDB database to SQLite next to it.
 
-## License
+## License and credit
 
-See [LICENSE](LICENSE).
+Copyright (C) 2026 [the LU-Rebuilt contributors](https://github.com/LU-Rebuilt). Free software under the [GNU Affero General Public License, version 3](LICENSE): use it, change it and pass it on, but keep the copyright line and the license, say what you changed, and offer the source code, also to people who only use it over a network. What you make with it is yours; the license is about the program, not about your mods.
+
+You do not have to name us anywhere else. If you would like to:
+
+> Made with [LU Zone Tools](https://github.com/LU-Rebuilt/zone-tools) by the LU-Rebuilt contributors
+
+The libraries in it have licenses of their own: [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+LEGO and LEGO Universe are trademarks of the LEGO Group. This project is not affiliated with or endorsed by the LEGO Group, NetDevil or Gazillion Entertainment. The game's own files are not covered by this license.
