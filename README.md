@@ -20,7 +20,7 @@ json2zone nd_avant_gardens.json output/           # writes LUZ + LVLs into outpu
 
 `zone2json` resolves scene LVL paths relative to the LUZ file with case-insensitive matching (works on both Linux and Windows). `json2zone` recreates the original directory structure.
 
-Both tools support `-h`/`--help`. Byte-identical round-trips verified across all client versions (0.179.12 through 1.10.64): 348 LUZ files and 2003 CHNK-format LVL files with zero failures. The older LVL layout without CHNK chunks (LUP property levels, alpha and beta clients) is read and written too. Non-standard LUZ containers (some beta clients) are not supported.
+Both tools support `-h`/`--help`. Byte-identical round-trips verified across all client versions (0.179.12 through 1.10.64): 562 different LUZ files (versions 30 and 33 to 41) and 2003 CHNK-format LVL files. The older LVL layout without CHNK chunks (LUP property levels, alpha and beta clients) is read and written too. LUZ files of the alpha and beta clients are supported as well. Files still compressed as SD0, as the patcher downloads them, have to be unpacked first.
 
 In the JSON, edit an object's `config` entries. `config_text` is only there when those entries do not give the original text back exactly; if both are there and disagree, `json2zone` stops with an error instead of dropping one of them.
 
