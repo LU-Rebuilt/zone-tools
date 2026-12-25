@@ -26,6 +26,8 @@ In the JSON, edit an object's `config` entries. `config_text` is only there when
 
 ### zone_editor (GUI)
 
+![Avant Gardens in the zone editor](docs/images/zone-editor.png)
+
 Qt6-based visual editor for LUZ/LVL zone data.
 
 ```bash
